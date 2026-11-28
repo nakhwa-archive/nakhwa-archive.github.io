@@ -19,6 +19,7 @@
       --text-main: #f4f4f6;
       --text-sub: #9898a6;
       --accent: #e65c7b;
+      --extra-accent: #9b7ede;
       --border: #282830;
       --bar-bg: rgba(18, 18, 22, 0.92);
     }
@@ -164,7 +165,7 @@
       display: grid;
       grid-template-columns: 1fr 1.15fr 0.95fr;
       gap: 6px;
-      margin-bottom: 14px;
+      margin-bottom: 10px;
     }
 
     .quick-btn {
@@ -205,6 +206,64 @@
     .quick-btn:disabled {
       opacity: 0.35;
       cursor: not-allowed;
+    }
+
+    /* 카테고리 필터 바 (전체 / 정규편 / 번외편) */
+    .filter-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 14px;
+      background: #141418;
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .filter-btn {
+      height: 34px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-sub);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn.active {
+      background: var(--card-hover);
+      color: var(--text-main);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    }
+
+    .filter-btn[data-filter="extra"].active {
+      background: rgba(155, 126, 222, 0.2);
+      color: #c5b3f7;
+    }
+
+    .filter-count {
+      font-size: 0.72rem;
+      opacity: 0.75;
+    }
+
+    /* 번외편 뱃지 */
+    .extra-badge {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: #d6c8ff;
+      background: rgba(155, 126, 222, 0.22);
+      border: 1px solid rgba(155, 126, 222, 0.4);
+      padding: 1px 5px;
+      border-radius: 5px;
+      margin-right: 4px;
+      vertical-align: middle;
     }
 
     .status-msg {
@@ -617,6 +676,13 @@
       <a href="../games/" class="quick-btn arcade">🎮 오락실</a>
     </div>
 
+    <!-- 카테고리 필터 탭 -->
+    <div class="filter-bar" role="tablist" aria-label="에피소드 분류">
+      <button type="button" class="filter-btn active" data-filter="all">전체 <span class="filter-count" id="countAll">0</span></button>
+      <button type="button" class="filter-btn" data-filter="regular">정규편 <span class="filter-count" id="countRegular">0</span></button>
+      <button type="button" class="filter-btn" data-filter="extra">번외편 <span class="filter-count" id="countExtra">0</span></button>
+    </div>
+
     <div id="statusMsg" class="status-msg">목록을 불러오는 중입니다...</div>
     <div id="episodeContainer" class="episode-container grid-view"></div>
     <nav id="pagination" class="pagination" aria-label="페이지 이동"></nav>
@@ -659,12 +725,14 @@
     };
 
     let episodes = [];
+    let viewerQueue = [];
     let likesData = {};
     let myLikedMap = JSON.parse(localStorage.getItem("nakhwaMyLikes") || "{}");
-    let currentEpisodeIndex = 0;
+    let currentViewerIndex = 0;
     let currentPage = 1;
     let viewMode = localStorage.getItem("comicViewMode") || "grid";
     let sortOrder = localStorage.getItem("comicSortOrder") || "latest";
+    let currentFilter = "all"; // "all" | "regular" | "extra"
 
     const containerEl = document.getElementById("episodeContainer");
     const paginationEl = document.getElementById("pagination");
@@ -677,6 +745,7 @@
     const btnFirstEp = document.getElementById("btnFirstEp");
     const btnLatestEp = document.getElementById("btnLatestEp");
     const btnScrollTop = document.getElementById("btnScrollTop");
+    const filterBtns = document.querySelectorAll(".filter-btn");
 
     const overlayEl = document.getElementById("viewerOverlay");
     const viewerBodyEl = document.getElementById("viewerBody");
@@ -724,16 +793,43 @@
     btnListView.addEventListener("click", () => applyViewMode("list"));
     applyViewMode(viewMode);
 
+    // 필터 탭 이벤트
+    filterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentFilter = btn.dataset.filter;
+        filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        renderPage(1, false);
+      });
+    });
+
+    function getFilteredBaseEpisodes() {
+      if (currentFilter === "regular") {
+        return episodes.filter((ep) => !ep.isExtra);
+      }
+      if (currentFilter === "extra") {
+        return episodes.filter((ep) => ep.isExtra);
+      }
+      return episodes;
+    }
+
     btnFirstEp.addEventListener("click", () => {
-      if (episodes.length > 0) openViewer(0);
+      const list = getFilteredBaseEpisodes();
+      if (list.length > 0) openViewer(list[0].id);
     });
 
     btnLatestEp.addEventListener("click", () => {
-      if (episodes.length > 0) openViewer(episodes.length - 1);
+      const list = getFilteredBaseEpisodes();
+      if (list.length > 0) openViewer(list[list.length - 1].id);
     });
 
     function formatTitle(filename) {
-      return filename.replace(/\.[^/.]+$/, "");
+      return filename
+        .replace(/\.[^/.]+$/, "")
+        .replace(/^번외[_\s]?/, "번외 ");
+    }
+
+    function isExtraTitle(title) {
+      return /^번외/i.test(title.trim());
     }
 
     function getSafeKey(title) {
@@ -741,10 +837,11 @@
     }
 
     function getSortedEpisodes() {
+      const filtered = getFilteredBaseEpisodes();
       if (sortOrder === "latest") {
-        return [...episodes].reverse();
+        return [...filtered].reverse();
       }
-      return episodes;
+      return filtered;
     }
 
     async function fetchAllLikes() {
@@ -760,7 +857,7 @@
     }
 
     async function toggleLike() {
-      const ep = episodes[currentEpisodeIndex];
+      const ep = viewerQueue[currentViewerIndex];
       if (!ep) return;
 
       const key = getSafeKey(ep.title);
@@ -826,20 +923,38 @@
         const files = await filesRes.json();
         const imageRegex = /\.(png|jpe?g|gif|webp)$/i;
 
-        episodes = files
+        const rawFiles = files
           .filter(file => file.type === "file" && imageRegex.test(file.name))
-          .sort((a, b) => formatTitle(a.name).localeCompare(formatTitle(b.name), "ko", { numeric: true }))
-          .map((file, index) => ({
-            epNumber: index + 1,
-            originalIndex: index,
-            title: formatTitle(file.name),
-            url: file.download_url
-          }));
+          .sort((a, b) => {
+            const titleA = formatTitle(a.name);
+            const titleB = formatTitle(b.name);
+            const extraA = isExtraTitle(titleA);
+            const extraB = isExtraTitle(titleB);
+            if (extraA !== extraB) return extraA ? 1 : -1;
+            return titleA.localeCompare(titleB, "ko", { numeric: true });
+          });
 
-        if (episodes.length > 0) {
-          btnFirstEp.disabled = false;
-          btnLatestEp.disabled = false;
-        }
+        let regularSeq = 0;
+        let extraSeq = 0;
+
+        episodes = rawFiles.map((file, idx) => {
+          const title = formatTitle(file.name);
+          const extra = isExtraTitle(title);
+          if (extra) extraSeq++;
+          else regularSeq++;
+
+          return {
+            id: idx,
+            isExtra: extra,
+            displayNum: extra ? `번외 #${extraSeq}` : `#${regularSeq}`,
+            title,
+            url: file.download_url
+          };
+        });
+
+        document.getElementById("countAll").textContent = episodes.length;
+        document.getElementById("countRegular").textContent = regularSeq;
+        document.getElementById("countExtra").textContent = extraSeq;
 
         renderPage(1, false);
       } catch (err) {
@@ -850,15 +965,24 @@
     }
 
     function renderPage(page, shouldScrollTop = true) {
-      if (episodes.length === 0) {
-        statusEl.textContent = "등록된 4컷 만화가 없습니다.";
-        countEl.textContent = "0화";
+      const baseFiltered = getFilteredBaseEpisodes();
+      const hasItems = baseFiltered.length > 0;
+      btnFirstEp.disabled = !hasItems;
+      btnLatestEp.disabled = !hasItems;
+
+      if (!hasItems) {
+        containerEl.innerHTML = "";
+        statusEl.style.display = "block";
+        statusEl.textContent = currentFilter === "extra"
+          ? "등록된 번외편이 아직 없습니다."
+          : "등록된 4컷 만화가 없습니다.";
+        countEl.textContent = "총 0화";
         paginationEl.innerHTML = "";
         return;
       }
 
       statusEl.style.display = "none";
-      countEl.textContent = `총 ${episodes.length}화`;
+      countEl.textContent = `총 ${baseFiltered.length}화`;
 
       const displayList = getSortedEpisodes();
       const totalPages = Math.ceil(displayList.length / CONFIG.itemsPerPage);
@@ -874,6 +998,7 @@
         const key = getSafeKey(ep.title);
         const likeCount = likesData[key] || 0;
         const isLiked = !!myLikedMap[key];
+        const badgeHtml = ep.isExtra ? `<span class="extra-badge">번외</span>` : "";
 
         const card = document.createElement("article");
         card.className = "card";
@@ -882,16 +1007,16 @@
             <img src="${ep.url}" alt="${ep.title}" loading="lazy" />
           </div>
           <div class="card-info">
-            <div class="card-title">${ep.title}</div>
+            <div class="card-title">${badgeHtml}${ep.title}</div>
             <div class="list-meta">
               <span class="card-like-badge ${isLiked ? "liked" : ""}">
                 ${isLiked ? "❤️" : "🤍"} ${likeCount}
               </span>
-              <span class="card-num">#${ep.epNumber}</span>
+              <span class="card-num">${ep.displayNum}</span>
             </div>
           </div>
         `;
-        card.addEventListener("click", () => openViewer(ep.originalIndex));
+        card.addEventListener("click", () => openViewer(ep.id));
         containerEl.appendChild(card);
       });
 
@@ -939,8 +1064,11 @@
       paginationEl.appendChild(nextPageBtn);
     }
 
-    function openViewer(index) {
-      currentEpisodeIndex = index;
+    function openViewer(episodeId) {
+      viewerQueue = getFilteredBaseEpisodes();
+      const idx = viewerQueue.findIndex((ep) => ep.id === episodeId);
+      currentViewerIndex = idx >= 0 ? idx : 0;
+
       overlayEl.classList.remove("ui-hidden");
       updateViewer();
       overlayEl.classList.add("active");
@@ -952,38 +1080,40 @@
       document.body.style.overflow = "";
 
       const displayIndex = sortOrder === "latest"
-        ? (episodes.length - 1 - currentEpisodeIndex)
-        : currentEpisodeIndex;
+        ? (viewerQueue.length - 1 - currentViewerIndex)
+        : currentViewerIndex;
       const targetPage = Math.floor(displayIndex / CONFIG.itemsPerPage) + 1;
       renderPage(targetPage, false);
     }
 
     function updateViewer() {
-      const ep = episodes[currentEpisodeIndex];
+      const ep = viewerQueue[currentViewerIndex];
+      if (!ep) return;
+
       viewerTitleEl.textContent = ep.title;
       viewerImgEl.src = ep.url;
       viewerImgEl.alt = ep.title;
-      pageIndicatorEl.textContent = `${currentEpisodeIndex + 1} / ${episodes.length}`;
+      pageIndicatorEl.textContent = `${currentViewerIndex + 1} / ${viewerQueue.length}`;
 
       updateLikeButtonUI(getSafeKey(ep.title));
 
       viewerBodyEl.scrollTop = 0;
-      btnPrev.disabled = currentEpisodeIndex === 0;
-      btnNext.disabled = currentEpisodeIndex === episodes.length - 1;
+      btnPrev.disabled = currentViewerIndex === 0;
+      btnNext.disabled = currentViewerIndex === viewerQueue.length - 1;
     }
 
     btnPrev.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (currentEpisodeIndex > 0) {
-        currentEpisodeIndex--;
+      if (currentViewerIndex > 0) {
+        currentViewerIndex--;
         updateViewer();
       }
     });
 
     btnNext.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (currentEpisodeIndex < episodes.length - 1) {
-        currentEpisodeIndex++;
+      if (currentViewerIndex < viewerQueue.length - 1) {
+        currentViewerIndex++;
         updateViewer();
       }
     });
@@ -1005,11 +1135,11 @@
       const diffX = e.changedTouches[0].screenX - touchStartX;
       const diffY = e.changedTouches[0].screenY - touchStartY;
       if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 60) {
-        if (diffX < 0 && currentEpisodeIndex < episodes.length - 1) {
-          currentEpisodeIndex++;
+        if (diffX < 0 && currentViewerIndex < viewerQueue.length - 1) {
+          currentViewerIndex++;
           updateViewer();
-        } else if (diffX > 0 && currentEpisodeIndex > 0) {
-          currentEpisodeIndex--;
+        } else if (diffX > 0 && currentViewerIndex > 0) {
+          currentViewerIndex--;
           updateViewer();
         }
       }
@@ -1021,11 +1151,11 @@
 
     document.addEventListener("keydown", (e) => {
       if (!overlayEl.classList.contains("active")) return;
-      if (e.key === "ArrowLeft" && currentEpisodeIndex > 0) {
-        currentEpisodeIndex--;
+      if (e.key === "ArrowLeft" && currentViewerIndex > 0) {
+        currentViewerIndex--;
         updateViewer();
-      } else if (e.key === "ArrowRight" && currentEpisodeIndex < episodes.length - 1) {
-        currentEpisodeIndex++;
+      } else if (e.key === "ArrowRight" && currentViewerIndex < viewerQueue.length - 1) {
+        currentViewerIndex++;
         updateViewer();
       } else if (e.key === "Escape") {
         closeViewer();
