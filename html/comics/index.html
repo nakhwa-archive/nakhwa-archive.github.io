@@ -20,6 +20,7 @@
       --text-sub: #9898a6;
       --accent: #e65c7b;
       --extra-accent: #9b7ede;
+      --murim-accent: #4ecdc4;
       --border: #282830;
       --bar-bg: rgba(18, 18, 22, 0.92);
     }
@@ -208,11 +209,11 @@
       cursor: not-allowed;
     }
 
-    /* 카테고리 필터 바 (전체 / 정규편 / 번외편) */
+    /* 카테고리 필터 바 (전체 / 정규편 / 번외편 / 낙화무림전) */
     .filter-bar {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
       margin-bottom: 14px;
       background: #141418;
       padding: 4px;
@@ -226,14 +227,16 @@
       border-radius: 7px;
       background: transparent;
       color: var(--text-sub);
-      font-size: 0.82rem;
+      font-size: 0.78rem;
       font-weight: 600;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 3px;
       transition: all 0.15s ease;
+      white-space: nowrap;
+      padding: 0 4px;
     }
 
     .filter-btn.active {
@@ -247,23 +250,38 @@
       color: #c5b3f7;
     }
 
+    .filter-btn[data-filter="murim"].active {
+      background: rgba(78, 205, 196, 0.2);
+      color: #7ee8e0;
+    }
+
     .filter-count {
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       opacity: 0.75;
     }
 
-    /* 번외편 뱃지 */
-    .extra-badge {
+    /* 번외편 & 무림전 뱃지 */
+    .extra-badge,
+    .murim-badge {
       display: inline-block;
       font-size: 0.68rem;
       font-weight: 700;
-      color: #d6c8ff;
-      background: rgba(155, 126, 222, 0.22);
-      border: 1px solid rgba(155, 126, 222, 0.4);
       padding: 1px 5px;
       border-radius: 5px;
       margin-right: 4px;
       vertical-align: middle;
+    }
+
+    .extra-badge {
+      color: #d6c8ff;
+      background: rgba(155, 126, 222, 0.22);
+      border: 1px solid rgba(155, 126, 222, 0.4);
+    }
+
+    .murim-badge {
+      color: #8df2eb;
+      background: rgba(78, 205, 196, 0.2);
+      border: 1px solid rgba(78, 205, 196, 0.42);
     }
 
     .status-msg {
@@ -681,6 +699,7 @@
       <button type="button" class="filter-btn active" data-filter="all">전체 <span class="filter-count" id="countAll">0</span></button>
       <button type="button" class="filter-btn" data-filter="regular">정규편 <span class="filter-count" id="countRegular">0</span></button>
       <button type="button" class="filter-btn" data-filter="extra">번외편 <span class="filter-count" id="countExtra">0</span></button>
+      <button type="button" class="filter-btn" data-filter="murim">낙화무림전 <span class="filter-count" id="countMurim">0</span></button>
     </div>
 
     <div id="statusMsg" class="status-msg">목록을 불러오는 중입니다...</div>
@@ -732,7 +751,7 @@
     let currentPage = 1;
     let viewMode = localStorage.getItem("comicViewMode") || "grid";
     let sortOrder = localStorage.getItem("comicSortOrder") || "latest";
-    let currentFilter = "all"; // "all" | "regular" | "extra"
+    let currentFilter = "all"; // "all" | "regular" | "extra" | "murim"
 
     const containerEl = document.getElementById("episodeContainer");
     const paginationEl = document.getElementById("pagination");
@@ -804,10 +823,13 @@
 
     function getFilteredBaseEpisodes() {
       if (currentFilter === "regular") {
-        return episodes.filter((ep) => !ep.isExtra);
+        return episodes.filter((ep) => ep.category === "regular");
       }
       if (currentFilter === "extra") {
-        return episodes.filter((ep) => ep.isExtra);
+        return episodes.filter((ep) => ep.category === "extra");
+      }
+      if (currentFilter === "murim") {
+        return episodes.filter((ep) => ep.category === "murim");
       }
       return episodes;
     }
@@ -825,11 +847,15 @@
     function formatTitle(filename) {
       return filename
         .replace(/\.[^/.]+$/, "")
-        .replace(/^번외[_\s]?/, "번외 ");
+        .replace(/^번외[_\s]?/, "번외 ")
+        .replace(/^낙화무림전[_\s]?/, "낙화무림전 ");
     }
 
-    function isExtraTitle(title) {
-      return /^번외/i.test(title.trim());
+    function getEpisodeCategory(title) {
+      const trimmed = title.trim();
+      if (/^낙화무림전/i.test(trimmed)) return "murim";
+      if (/^번외/i.test(trimmed)) return "extra";
+      return "regular";
     }
 
     function getSafeKey(title) {
@@ -856,30 +882,7 @@
       }
     }
 
-    // 커밋 히스토리를 조회해 파일별 업로드 순서(가장 오래된 커밋 순) 맵 생성
-    async function fetchCommitOrderMap() {
-      const orderMap = {};
-      try {
-        const commitsUrl = `https://api.github.com/repos/${CONFIG.owner}/${CONFIG.repo}/commits?path=${CONFIG.folderPath}&per_page=100`;
-        const res = await fetch(commitsUrl);
-        if (!res.ok) return orderMap;
-
-        const commits = await res.json();
-        // commits는 최신순이므로 뒤에서부터 순회해 과거 -> 최신 순으로 인덱스 부여
-        let seq = 1;
-        for (let i = commits.length - 1; i >= 0; i--) {
-          const msg = commits[i].commit?.message || "";
-          // Add files via upload / Create ... / Update ... 등 메시지에 파일명이 포함된 경우 매칭
-          orderMap[commits[i].sha] = { index: seq++, message: msg, date: commits[i].commit?.committer?.date };
-        }
-        return orderMap;
-      } catch (e) {
-        console.warn("커밋 순서 로드 실패:", e);
-        return orderMap;
-      }
-    }
-
-    // 파일별 정확한 최초 커밋 시간을 얻기 위해 커밋 목록의 상세 변경 파일 확인 (최대 최근 30개 커밋)
+    // 파일별 정확한 최초 커밋 시간을 얻기 위해 커밋 목록의 상세 변경 파일 확인
     async function fetchFileTimestamps(imageFiles) {
       const timestampMap = {};
       try {
@@ -888,7 +891,6 @@
         if (!res.ok) return timestampMap;
 
         const commits = await res.json();
-        // 각 커밋의 날짜와 메시지를 활용해 1차 매핑
         for (let i = commits.length - 1; i >= 0; i--) {
           const c = commits[i];
           const time = new Date(c.commit?.committer?.date || 0).getTime();
@@ -900,7 +902,6 @@
           });
         }
 
-        // 웹 업로드("Add files via upload")처럼 메시지에 파일명이 없는 경우 최신 커밋들만 상세 조회
         const unmapped = imageFiles.filter((f) => !timestampMap[f.name]);
         if (unmapped.length > 0) {
           const targetCommits = commits.slice(0, 25);
@@ -995,27 +996,33 @@
         const imageRegex = /\.(png|jpe?g|gif|webp)$/i;
         const imageFiles = files.filter(file => file.type === "file" && imageRegex.test(file.name));
 
-        // 각 파일의 실제 업로드 시간(타임스탬프) 조회
         const timestampMap = await fetchFileTimestamps(imageFiles);
 
-        // 1) 먼저 정규편/번외편 각각의 회차 번호(#1, 번외 #1 등)를 이름순 기준으로 부여
+        // 카테고리별 이름순 정렬 후 회차 번호 부여
         const regularSortedByName = imageFiles
-          .filter(f => !isExtraTitle(formatTitle(f.name)))
+          .filter(f => getEpisodeCategory(formatTitle(f.name)) === "regular")
           .sort((a, b) => formatTitle(a.name).localeCompare(formatTitle(b.name), "ko", { numeric: true }));
 
         const extraSortedByName = imageFiles
-          .filter(f => isExtraTitle(formatTitle(f.name)))
+          .filter(f => getEpisodeCategory(formatTitle(f.name)) === "extra")
+          .sort((a, b) => formatTitle(a.name).localeCompare(formatTitle(b.name), "ko", { numeric: true }));
+
+        const murimSortedByName = imageFiles
+          .filter(f => getEpisodeCategory(formatTitle(f.name)) === "murim")
           .sort((a, b) => formatTitle(a.name).localeCompare(formatTitle(b.name), "ko", { numeric: true }));
 
         const seqMap = {};
         regularSortedByName.forEach((f, idx) => {
-          seqMap[f.name] = { isExtra: false, displayNum: `#${idx + 1}`, fallbackOrder: idx + 1 };
+          seqMap[f.name] = { category: "regular", displayNum: `#${idx + 1}` };
         });
         extraSortedByName.forEach((f, idx) => {
-          seqMap[f.name] = { isExtra: true, displayNum: `번외 #${idx + 1}`, fallbackOrder: 10000 + idx + 1 };
+          seqMap[f.name] = { category: "extra", displayNum: `번외 #${idx + 1}` };
+        });
+        murimSortedByName.forEach((f, idx) => {
+          seqMap[f.name] = { category: "murim", displayNum: `무림전 #${idx + 1}` };
         });
 
-        // 2) 전체 타임라인 정렬: 실제 업로드 시간순 (동일 커밋이면 이름순)
+        // 전체 타임라인 정렬: 실제 업로드 시간순 (동일 커밋이면 이름순)
         const sortedAll = [...imageFiles].sort((a, b) => {
           const timeA = timestampMap[a.name] || 0;
           const timeB = timestampMap[b.name] || 0;
@@ -1028,7 +1035,7 @@
           const meta = seqMap[file.name];
           return {
             id: idx,
-            isExtra: meta.isExtra,
+            category: meta.category,
             displayNum: meta.displayNum,
             title,
             url: file.download_url
@@ -1038,6 +1045,7 @@
         document.getElementById("countAll").textContent = episodes.length;
         document.getElementById("countRegular").textContent = regularSortedByName.length;
         document.getElementById("countExtra").textContent = extraSortedByName.length;
+        document.getElementById("countMurim").textContent = murimSortedByName.length;
 
         renderPage(1, false);
       } catch (err) {
@@ -1056,9 +1064,11 @@
       if (!hasItems) {
         containerEl.innerHTML = "";
         statusEl.style.display = "block";
-        statusEl.textContent = currentFilter === "extra"
-          ? "등록된 번외편이 아직 없습니다."
-          : "등록된 4컷 만화가 없습니다.";
+        const emptyMessages = {
+          extra: "등록된 번외편이 아직 없습니다.",
+          murim: "등록된 낙화무림전 에피소드가 아직 없습니다."
+        };
+        statusEl.textContent = emptyMessages[currentFilter] || "등록된 4컷 만화가 없습니다.";
         countEl.textContent = "총 0화";
         paginationEl.innerHTML = "";
         return;
@@ -1081,7 +1091,13 @@
         const key = getSafeKey(ep.title);
         const likeCount = likesData[key] || 0;
         const isLiked = !!myLikedMap[key];
-        const badgeHtml = ep.isExtra ? `<span class="extra-badge">번외</span>` : "";
+
+        let badgeHtml = "";
+        if (ep.category === "extra") {
+          badgeHtml = `<span class="extra-badge">번외</span>`;
+        } else if (ep.category === "murim") {
+          badgeHtml = `<span class="murim-badge">무림전</span>`;
+        }
 
         const card = document.createElement("article");
         card.className = "card";
